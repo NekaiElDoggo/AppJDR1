@@ -1,0 +1,205 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum GlobalRole {
+  USER
+  ADMIN
+}
+
+enum CampaignRole {
+  GM
+  PLAYER
+}
+
+enum EntityType {
+  CHARACTER
+  NPC
+  MONSTER
+  ITEM
+  LOCATION
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  username     String   @unique
+  passwordHash String
+  avatarUrl    String?
+  role         GlobalRole @default(USER)
+  preferences  Json     @default("{}")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  ownedCampaigns Campaign[]       @relation("CampaignOwner")
+  memberships    CampaignMember[]
+  entities       Entity[]         @relation("EntityOwner")
+  articles       Article[]
+  sentMessages   ChatMessage[]    @relation("MessageSender")
+  recvMessages   ChatMessage[]    @relation("MessageRecipient")
+  diceRolls      DiceRoll[]
+}
+
+model Campaign {
+  id          String   @id @default(cuid())
+  name        String
+  description String   @default("")
+  coverUrl    String?
+  ownerId     String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  owner       User              @relation("CampaignOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  members     CampaignMember[]
+  templates   SheetTemplate[]
+  entities    Entity[]
+  articles    Article[]
+  messages    ChatMessage[]
+  diceRolls   DiceRoll[]
+  initiatives InitiativeEntry[]
+}
+
+model CampaignMember {
+  id         String       @id @default(cuid())
+  campaignId String
+  userId     String
+  role       CampaignRole @default(PLAYER)
+  joinedAt   DateTime     @default(now())
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, userId])
+}
+
+model SheetTemplate {
+  id         String     @id @default(cuid())
+  campaignId String
+  name       String
+  entityType EntityType
+  isPreset   Boolean    @default(false)
+  fields     Json       @default("[]")
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  entities Entity[]
+}
+
+model Entity {
+  id              String     @id @default(cuid())
+  campaignId      String
+  templateId      String?
+  ownerId         String?
+  type            EntityType
+  name            String
+  imageUrl        String?
+  data            Json       @default("{}")
+  hiddenFields    Json       @default("[]")
+  hiddenToPlayers Boolean    @default(false)
+  approved        Boolean    @default(true)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  campaign        Campaign          @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  template        SheetTemplate?    @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  owner           User?             @relation("EntityOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  inventoryOwned  InventoryItem[]   @relation("InventoryOwner")
+  inventoryOfItem InventoryItem[]   @relation("InventoryItemRef")
+  statuses        StatusEffect[]
+  map             Map?
+  initiatives     InitiativeEntry[]
+}
+
+model InventoryItem {
+  id            String  @id @default(cuid())
+  ownerEntityId String
+  itemEntityId  String
+  quantity      Int     @default(1)
+  equipped      Boolean @default(false)
+
+  ownerEntity Entity @relation("InventoryOwner", fields: [ownerEntityId], references: [id], onDelete: Cascade)
+  itemEntity  Entity @relation("InventoryItemRef", fields: [itemEntityId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerEntityId, itemEntityId])
+}
+
+model StatusEffect {
+  id              String   @id @default(cuid())
+  entityId        String
+  name            String
+  description     String   @default("")
+  modifiers       Json     @default("{}")
+  hiddenToPlayers Boolean  @default(false)
+  createdAt       DateTime @default(now())
+
+  entity Entity @relation(fields: [entityId], references: [id], onDelete: Cascade)
+}
+
+model Map {
+  id               String @id @default(cuid())
+  locationEntityId String @unique
+  imageUrl         String
+  fogOfWar         Json   @default("[]")
+  markers          Json   @default("[]")
+
+  location Entity @relation(fields: [locationEntityId], references: [id], onDelete: Cascade)
+}
+
+model Article {
+  id         String   @id @default(cuid())
+  campaignId String
+  authorId   String
+  title      String
+  content    String   @default("")
+  published  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  author   User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+}
+
+model ChatMessage {
+  id          String   @id @default(cuid())
+  campaignId  String
+  senderId    String
+  recipientId String?
+  content     String
+  createdAt   DateTime @default(now())
+
+  campaign  Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  sender    User     @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  recipient User?    @relation("MessageRecipient", fields: [recipientId], references: [id], onDelete: SetNull)
+}
+
+model DiceRoll {
+  id         String   @id @default(cuid())
+  campaignId String
+  userId     String
+  expression String
+  results    Json
+  total      Int
+  isSecretGm Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model InitiativeEntry {
+  id            String  @id @default(cuid())
+  campaignId    String
+  entityId      String
+  initiative    Int     @default(0)
+  sortOrder     Int     @default(0)
+  isCurrentTurn Boolean @default(false)
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  entity   Entity   @relation(fields: [entityId], references: [id], onDelete: Cascade)
+}

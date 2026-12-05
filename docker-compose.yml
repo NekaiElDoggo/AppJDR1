@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: appjdr1_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jdr
+      POSTGRES_PASSWORD: jdr_password
+      POSTGRES_DB: appjdr1
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:
