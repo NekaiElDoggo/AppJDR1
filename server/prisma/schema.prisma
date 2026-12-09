@@ -148,8 +148,11 @@ model Map {
   id               String @id @default(cuid())
   locationEntityId String @unique
   imageUrl         String
+  cols             Int    @default(12)
+  rows             Int    @default(8)
   fogOfWar         Json   @default("[]")
   markers          Json   @default("[]")
+  tiles            Json   @default("{}")
 
   location Entity @relation(fields: [locationEntityId], references: [id], onDelete: Cascade)
 }

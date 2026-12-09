@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { rollDiceExpression } from "./utils/dice.js";
 import { sanitizeEntityForRole } from "./utils/sanitize.js";
+import { clampGridSize, isCellInBounds, normalizeFog, normalizeTiles } from "./utils/mapGrid.js";
 import { isEntityType, text } from "./utils/validate.js";
 
 // 1. Lanceur de dés
@@ -69,4 +70,24 @@ assert.equal(text("   "), null);
 assert.equal(text(42), null);
 assert.equal(text("x".repeat(501)), null);
 
-console.log("Tests unitaires réussis : dés, filtrage des secrets, validation.");
+// 4. Grille de carte
+assert.equal(clampGridSize(12, 8), 12);
+assert.equal(clampGridSize(0, 8), 1);
+assert.equal(clampGridSize(500, 8), 64);
+assert.equal(clampGridSize("abc", 8), 8);
+assert.equal(isCellInBounds("0-0", 3, 2), true);
+assert.equal(isCellInBounds("1-2", 3, 2), true);
+assert.equal(isCellInBounds("2-0", 3, 2), false, "ligne hors grille");
+assert.equal(isCellInBounds("0-3", 3, 2), false, "colonne hors grille");
+assert.equal(isCellInBounds("x-1", 3, 2), false);
+assert.deepEqual(normalizeFog(["0-0", "0-0", "9-9", 5], 3, 2), ["0-0"], "clés hors grille ignorées");
+assert.deepEqual(
+  normalizeTiles({ "0-0": "wall", "1-2": "chest", "5-5": "wall", "0-1": 7 }, 3, 2),
+  { "0-0": "wall", "1-2": "chest" },
+  "cases valides conservées, autres ignorées"
+);
+assert.equal(normalizeFog("nope", 3, 2), null);
+assert.equal(normalizeTiles("nope", 3, 2), null);
+assert.equal(normalizeTiles([], 3, 2), null);
+
+console.log("Tests unitaires réussis : dés, filtrage des secrets, validation, grille de carte.");

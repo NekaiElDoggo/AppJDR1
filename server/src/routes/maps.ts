@@ -7,7 +7,14 @@ import { requireAuth } from "../middleware/auth.js";
 import { requireCampaignGm, requireCampaignMember } from "../middleware/campaign.js";
 import { emitTo } from "../socket.js";
 import { ah } from "../utils/http.js";
-import { isPlainObject, stringArray, text } from "../utils/validate.js";
+import {
+  clampGridSize,
+  DEFAULT_COLS,
+  DEFAULT_ROWS,
+  normalizeFog,
+  normalizeTiles,
+} from "../utils/mapGrid.js";
+import { isPlainObject, text } from "../utils/validate.js";
 
 export const mapsRouter = Router({ mergeParams: true });
 mapsRouter.use(requireAuth, requireCampaignMember);
@@ -32,6 +39,11 @@ async function findLocation(campaignId: string, locationEntityId: string) {
   });
   if (!location || location.campaignId !== campaignId || location.type !== "LOCATION") return null;
   return location;
+}
+
+function parseGridInput(value: unknown): number | null {
+  const size = Number(value);
+  return Number.isFinite(size) ? Math.trunc(size) : null;
 }
 
 function parseMarkers(value: unknown): MapMarker[] | null {
@@ -120,7 +132,21 @@ mapsRouter.get(
     const markers = Array.isArray(map.markers) ? (map.markers as unknown as MapMarker[]) : [];
     const safeMarkers = req.campaignRole === "GM" ? markers : markers.filter((m) => !m.hiddenToPlayers);
 
-    res.json({ map: { ...map, markers: safeMarkers } });
+    if (req.campaignRole === "GM") {
+      res.json({ map: { ...map, markers: safeMarkers } });
+      return;
+    }
+
+    // Le brouillard est une vraie frontière pour les cases : un joueur ne reçoit
+    // que les cases déjà révélées. (L'image de fond, elle, n'est pas découpée.)
+    const revealed = new Set(Array.isArray(map.fogOfWar) ? (map.fogOfWar as string[]) : []);
+    const tiles = isPlainObject(map.tiles)
+      ? Object.fromEntries(
+          Object.entries(map.tiles as Record<string, string>).filter(([key]) => revealed.has(key))
+        )
+      : {};
+
+    res.json({ map: { ...map, markers: safeMarkers, tiles } });
   })
 );
 
@@ -136,34 +162,78 @@ mapsRouter.put(
       return;
     }
 
-    const { imageUrl, fogOfWar, markers } = req.body ?? {};
-    if (imageUrl !== undefined && (typeof imageUrl !== "string" || imageUrl.length > 2048)) {
-      res.status(400).json({ error: "URL d'image invalide" });
+    const existing = await prisma.map.findUnique({ where: { locationEntityId } });
+    const body = isPlainObject(req.body) ? req.body : {};
+
+    if (body.cols !== undefined && parseGridInput(body.cols) === null) {
+      res.status(400).json({ error: "Nombre de colonnes invalide" });
       return;
     }
-    const fog = fogOfWar === undefined ? undefined : stringArray(fogOfWar);
-    if (fogOfWar !== undefined && !fog) {
-      res.status(400).json({ error: "Brouillard de guerre invalide" });
+    if (body.rows !== undefined && parseGridInput(body.rows) === null) {
+      res.status(400).json({ error: "Nombre de lignes invalide" });
       return;
     }
-    const parsedMarkers = markers === undefined ? undefined : parseMarkers(markers);
-    if (markers !== undefined && !parsedMarkers) {
-      res.status(400).json({ error: "Marqueurs invalides" });
-      return;
+    const cols = body.cols === undefined ? (existing?.cols ?? DEFAULT_COLS) : clampGridSize(body.cols, existing?.cols ?? DEFAULT_COLS);
+    const rows = body.rows === undefined ? (existing?.rows ?? DEFAULT_ROWS) : clampGridSize(body.rows, existing?.rows ?? DEFAULT_ROWS);
+
+    let fog = normalizeFog(body.fogOfWar === undefined ? (existing?.fogOfWar ?? []) : body.fogOfWar, cols, rows);
+    if (!fog) {
+      if (body.fogOfWar !== undefined) {
+        res.status(400).json({ error: "Brouillard de guerre invalide" });
+        return;
+      }
+      fog = [];
+    }
+
+    let tiles = normalizeTiles(body.tiles === undefined ? (existing?.tiles ?? {}) : body.tiles, cols, rows);
+    if (!tiles) {
+      if (body.tiles !== undefined) {
+        res.status(400).json({ error: "Cases de carte invalides" });
+        return;
+      }
+      tiles = {};
+    }
+
+    if (body.imageUrl !== undefined && body.imageUrl !== null) {
+      if (typeof body.imageUrl !== "string" || body.imageUrl.length > 2048) {
+        res.status(400).json({ error: "URL d'image invalide" });
+        return;
+      }
+    }
+    const imageUrl =
+      body.imageUrl === undefined
+        ? (existing?.imageUrl ?? "")
+        : body.imageUrl === null
+          ? ""
+          : String(body.imageUrl);
+
+    let markers = body.markers === undefined ? (existing?.markers ?? []) : parseMarkers(body.markers);
+    if (!markers) {
+      if (body.markers !== undefined) {
+        res.status(400).json({ error: "Marqueurs invalides" });
+        return;
+      }
+      markers = [];
     }
 
     const map = await prisma.map.upsert({
       where: { locationEntityId },
       create: {
         locationEntityId,
-        imageUrl: typeof imageUrl === "string" ? imageUrl : "",
-        fogOfWar: (fog ?? []) as unknown as Prisma.InputJsonValue,
-        markers: (parsedMarkers ?? []) as unknown as Prisma.InputJsonValue,
+        imageUrl,
+        cols,
+        rows,
+        fogOfWar: fog as Prisma.InputJsonValue,
+        markers: markers as unknown as Prisma.InputJsonValue,
+        tiles: tiles as Prisma.InputJsonValue,
       },
       update: {
-        ...(imageUrl !== undefined ? { imageUrl } : {}),
-        ...(fog !== undefined ? { fogOfWar: fog as unknown as Prisma.InputJsonValue } : {}),
-        ...(parsedMarkers !== undefined ? { markers: parsedMarkers as unknown as Prisma.InputJsonValue } : {}),
+        imageUrl,
+        cols,
+        rows,
+        fogOfWar: fog as Prisma.InputJsonValue,
+        markers: markers as unknown as Prisma.InputJsonValue,
+        tiles: tiles as Prisma.InputJsonValue,
       },
     });
 

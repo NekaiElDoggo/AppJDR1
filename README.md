@@ -72,6 +72,14 @@ NODE_ENV=production node dist/index.js
 
 Deux niveaux de droits : rôle global `USER`/`ADMIN`, et rôle par campagne `GM`/`PLAYER`. Les fiches, champs et statuts cachés sont filtrés côté serveur.
 
+## Cartes
+
+- Chaque entité de type **Lieu (LOCATION)** peut avoir une carte.
+- Le MJ peut utiliser une image de fond par URL, une grille, des cases peintes, du brouillard et des marqueurs.
+- La grille est configurable : de 1 à 64 colonnes et lignes. Si une image est présente, la limite est calculée pour garder des cases d'au moins 32 px.
+- Le mode **Peinture** propose des presets de cases (mur, sol, porte, coffre, table, arbre, eau, lave, piège, etc.), la peinture au clic ou au glisser, et l'effacement au clic droit.
+- Les cases et le brouillard sont stockés en JSON avec la carte. Les joueurs voient le résultat en lecture seule ; le brouillard masque les cases non révélées.
+
 ## Licence
 
 Aucune licence n'est définie pour le moment. Tous droits réservés par défaut.

@@ -6,6 +6,13 @@ import { requireAuth } from "../middleware/auth.js";
 import { requireCampaignGm, requireCampaignMember } from "../middleware/campaign.js";
 import { emitTo, syncMemberRooms } from "../socket.js";
 import { ah } from "../utils/http.js";
+import {
+  clampGridSize,
+  DEFAULT_COLS,
+  DEFAULT_ROWS,
+  normalizeFog,
+  normalizeTiles,
+} from "../utils/mapGrid.js";
 import { isEntityType, isPlainObject, stringArray, text } from "../utils/validate.js";
 
 export const campaignsRouter = Router();
@@ -199,12 +206,17 @@ campaignsRouter.post(
         if (!isPlainObject(map) || typeof map.locationEntityId !== "string") continue;
         const locationEntityId = entityIdMap.get(map.locationEntityId);
         if (!locationEntityId) continue;
+        const cols = clampGridSize(map.cols, DEFAULT_COLS);
+        const rows = clampGridSize(map.rows, DEFAULT_ROWS);
         await tx.map.create({
           data: {
             locationEntityId,
             imageUrl: typeof map.imageUrl === "string" ? map.imageUrl.slice(0, 2048) : "",
-            fogOfWar: (stringArray(map.fogOfWar) ?? []) as Prisma.InputJsonValue,
+            cols,
+            rows,
+            fogOfWar: (normalizeFog(map.fogOfWar, cols, rows) ?? []) as Prisma.InputJsonValue,
             markers: (Array.isArray(map.markers) ? map.markers : []) as Prisma.InputJsonValue,
+            tiles: (normalizeTiles(map.tiles, cols, rows) ?? {}) as Prisma.InputJsonValue,
           },
         });
       }
