@@ -4,6 +4,7 @@ import type { EntityType, Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
 import { requireCampaignMember } from "../middleware/campaign.js";
+import { emitTo } from "../socket.js";
 import { ah } from "../utils/http.js";
 import { sanitizeEntityForRole } from "../utils/sanitize.js";
 import { isEntityType, isPlainObject, stringArray, text } from "../utils/validate.js";
@@ -37,6 +38,10 @@ async function findInventoryInCampaign(campaignId: string, invId: string) {
 
 function canManage(campaignRole: string | undefined, ownerId: string | null, userId: string) {
   return campaignRole === "GM" || (ownerId !== null && ownerId === userId);
+}
+
+function notify(campaignId: string, entityId?: string) {
+  emitTo(`campaign:${campaignId}`, "entities_changed", { entityId });
 }
 
 entitiesRouter.get(
@@ -77,6 +82,16 @@ entitiesRouter.post(
     if (!isGm && type !== "CHARACTER") {
       res.status(403).json({ error: "Seul le MJ peut créer ce type d'entité" });
       return;
+    }
+    if (!isGm) {
+      const owned = await prisma.entity.findFirst({
+        where: { campaignId, ownerId: req.user!.userId, type: "CHARACTER" },
+        select: { id: true },
+      });
+      if (owned) {
+        res.status(409).json({ error: "Vous avez déjà une fiche dans cette partie" });
+        return;
+      }
     }
 
     const templateId = req.body?.templateId == null ? null : String(req.body.templateId);
@@ -151,6 +166,7 @@ entitiesRouter.post(
       entity: sanitizeEntityForRole(entity, req.campaignRole!, req.user!.userId),
       pendingApproval: !isGm,
     });
+    notify(campaignId, entity.id);
   })
 );
 
@@ -221,6 +237,7 @@ entitiesRouter.patch(
       include: entityInclude,
     });
 
+    notify(campaignId, updated.id);
     res.json({ entity: sanitizeEntityForRole(updated, req.campaignRole!, req.user!.userId) });
   })
 );
@@ -240,6 +257,7 @@ entitiesRouter.post(
       return;
     }
     const entity = await prisma.entity.update({ where: { id: entityId }, data: { approved: true } });
+    notify(campaignId, entity.id);
     res.json({ entity });
   })
 );
@@ -261,6 +279,7 @@ entitiesRouter.delete(
       return;
     }
     await prisma.entity.delete({ where: { id: entityId } });
+    notify(campaignId, entityId);
     res.json({ ok: true });
   })
 );
@@ -305,6 +324,7 @@ entitiesRouter.post(
         hiddenToPlayers: req.campaignRole === "GM" ? Boolean(req.body?.hiddenToPlayers) : false,
       },
     });
+    notify(campaignId, entityId);
     res.status(201).json({ status });
   })
 );
@@ -326,6 +346,7 @@ entitiesRouter.delete(
       return;
     }
     await prisma.statusEffect.delete({ where: { id: status.id } });
+    notify(campaignId, status.entityId);
     res.json({ ok: true });
   })
 );
@@ -363,6 +384,7 @@ entitiesRouter.post(
       update: { quantity: { increment: quantity } },
       include: { itemEntity: true },
     });
+    notify(campaignId, ownerEntityId);
     res.status(201).json({ item: inventoryItem });
   })
 );
@@ -397,6 +419,7 @@ entitiesRouter.patch(
       data,
       include: { itemEntity: true },
     });
+    notify(campaignId, inv.ownerEntityId);
     res.json({ item });
   })
 );
@@ -447,6 +470,7 @@ entitiesRouter.post(
       });
     });
 
+    notify(campaignId, source.ownerEntityId);
     res.json({ ok: true });
   })
 );
@@ -465,6 +489,7 @@ entitiesRouter.delete(
       return;
     }
     await prisma.inventoryItem.delete({ where: { id: inv.id } });
+    notify(campaignId, inv.ownerEntityId);
     res.json({ ok: true });
   })
 );

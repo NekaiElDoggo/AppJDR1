@@ -72,6 +72,12 @@ NODE_ENV=production node dist/index.js
 
 Deux niveaux de droits : rôle global `USER`/`ADMIN`, et rôle par campagne `GM`/`PLAYER`. Les fiches, champs et statuts cachés sont filtrés côté serveur.
 
+## Fiches
+
+- Un joueur possède une seule fiche par campagne.
+- Une fois créée, elle remplace le formulaire et la liste : elle reste affichée et se met à jour en direct quand le MJ la modifie.
+- Les objets de l'inventaire affichent la même fiche en survol que la liste des entités.
+
 ## Cartes
 
 - Chaque entité de type **Lieu (LOCATION)** peut avoir une carte.
@@ -79,6 +85,8 @@ Deux niveaux de droits : rôle global `USER`/`ADMIN`, et rôle par campagne `GM`
 - La grille est configurable : de 1 à 64 colonnes et lignes. Si une image est présente, la limite est calculée pour garder des cases d'au moins 32 px.
 - Le mode **Peinture** propose des presets de cases (mur, sol, porte, coffre, table, arbre, eau, lave, piège, etc.), la peinture au clic ou au glisser, et l'effacement au clic droit.
 - Les cases et le brouillard sont stockés en JSON avec la carte. Les joueurs voient le résultat en lecture seule ; le brouillard masque les cases non révélées.
+- Le MJ prévisualise un lieu, puis clique sur **Afficher aux joueurs** pour changer la carte active sans aller-retour.
+- Côté joueur, le brouillard filtre aussi les cases et les marqueurs non révélés, côté serveur.
 
 ## Licence
 

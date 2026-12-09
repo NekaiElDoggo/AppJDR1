@@ -3,6 +3,7 @@ import type { EntityType, Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
 import { requireCampaignGm, requireCampaignMember } from "../middleware/campaign.js";
+import { emitTo } from "../socket.js";
 import { ah } from "../utils/http.js";
 import { isEntityType, text } from "../utils/validate.js";
 
@@ -66,6 +67,7 @@ templatesRouter.post(
         fields: fields as unknown as Prisma.InputJsonValue,
       },
     });
+    emitTo(`campaign:${campaignId}`, "entities_changed", {});
     res.status(201).json({ template });
   })
 );
@@ -102,6 +104,7 @@ templatesRouter.patch(
     if (req.body?.isPreset !== undefined) data.isPreset = Boolean(req.body.isPreset);
 
     const template = await prisma.sheetTemplate.update({ where: { id: templateId }, data });
+    emitTo(`campaign:${campaignId}`, "entities_changed", {});
     res.json({ template });
   })
 );
@@ -118,6 +121,7 @@ templatesRouter.delete(
       return;
     }
     await prisma.sheetTemplate.delete({ where: { id: templateId } });
+    emitTo(`campaign:${campaignId}`, "entities_changed", {});
     res.json({ ok: true });
   })
 );

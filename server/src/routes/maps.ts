@@ -130,23 +130,30 @@ mapsRouter.get(
     }
 
     const markers = Array.isArray(map.markers) ? (map.markers as unknown as MapMarker[]) : [];
-    const safeMarkers = req.campaignRole === "GM" ? markers : markers.filter((m) => !m.hiddenToPlayers);
 
     if (req.campaignRole === "GM") {
-      res.json({ map: { ...map, markers: safeMarkers } });
+      res.json({ map: { ...map, markers } });
       return;
     }
 
-    // Le brouillard est une vraie frontière pour les cases : un joueur ne reçoit
-    // que les cases déjà révélées. (L'image de fond, elle, n'est pas découpée.)
+    // Le brouillard est une vraie frontière pour les cases et les marqueurs :
+    // un joueur ne reçoit que ce qui est déjà révélé.
+    const cols = map.cols || DEFAULT_COLS;
+    const rows = map.rows || DEFAULT_ROWS;
     const revealed = new Set(Array.isArray(map.fogOfWar) ? (map.fogOfWar as string[]) : []);
+    const cellOf = (marker: MapMarker) => {
+      const col = Math.min(cols - 1, Math.max(0, Math.floor((marker.x / 100) * cols)));
+      const row = Math.min(rows - 1, Math.max(0, Math.floor((marker.y / 100) * rows)));
+      return `${row}-${col}`;
+    };
+    const visibleMarkers = markers.filter((m) => !m.hiddenToPlayers && revealed.has(cellOf(m)));
     const tiles = isPlainObject(map.tiles)
       ? Object.fromEntries(
           Object.entries(map.tiles as Record<string, string>).filter(([key]) => revealed.has(key))
         )
       : {};
 
-    res.json({ map: { ...map, markers: safeMarkers, tiles } });
+    res.json({ map: { ...map, markers: visibleMarkers, tiles } });
   })
 );
 

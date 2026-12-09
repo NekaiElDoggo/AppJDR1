@@ -72,6 +72,8 @@ function cellInBounds(key: string, cols: number, rows: number) {
 export default function MapsTab({ campaignId, isGm }: { campaignId: string; isGm: boolean }) {
   const [locations, setLocations] = useState<EntityItem[]>([]);
   const [selectedLocId, setSelectedLocId] = useState("");
+  const [activeLocId, setActiveLocId] = useState<string | null>(null);
+  const [publishMsg, setPublishMsg] = useState("");
   const [map, setMap] = useState<MapData>(emptyMap);
   const [mode, setMode] = useState<Mode>("fog");
   const [markerLabel, setMarkerLabel] = useState("");
@@ -120,6 +122,7 @@ export default function MapsTab({ campaignId, isGm }: { campaignId: string; isGm
       const locs = (entData.entities || []).filter((e: EntityItem) => e.type === "LOCATION");
       setLocations(locs);
       if (activeData.locationEntityId) {
+        setActiveLocId(activeData.locationEntityId);
         setSelectedLocId(activeData.locationEntityId);
       } else if (isGm && locs.length > 0 && !selectedLocId) {
         setSelectedLocId(locs[0].id);
@@ -166,7 +169,10 @@ export default function MapsTab({ campaignId, isGm }: { campaignId: string; isGm
       if (payload.locationEntityId === selectedLocId) loadMap();
     };
     const onActiveMap = (payload: { locationEntityId: string | null }) => {
-      if (payload.locationEntityId) setSelectedLocId(payload.locationEntityId);
+      setActiveLocId(payload.locationEntityId);
+      if (!isGm && payload.locationEntityId) {
+        setSelectedLocId(payload.locationEntityId);
+      }
     };
     const onReconnect = () => {
       void loadMap();
@@ -180,7 +186,7 @@ export default function MapsTab({ campaignId, isGm }: { campaignId: string; isGm
       socket.off("active_map_changed", onActiveMap);
       socket.io.off("reconnect", onReconnect);
     };
-  }, [campaignId, selectedLocId]);
+  }, [campaignId, selectedLocId, isGm]);
 
   // Fin de peinture : on enregistre une seule fois après le glisser.
   useEffect(() => {
@@ -196,6 +202,8 @@ export default function MapsTab({ campaignId, isGm }: { campaignId: string; isGm
   const maxCols = imageSize.w > 0 ? clampSize(Math.floor(imageSize.w / MIN_CELL_PX), MAX_GRID) : MAX_GRID;
   const maxRows = imageSize.h > 0 ? clampSize(Math.floor(imageSize.h / MIN_CELL_PX), MAX_GRID) : MAX_GRID;
   const oversize = imageSize.w > 0 && (map.cols > maxCols || map.rows > maxRows);
+  const selectedLocation = locations.find((l) => l.id === selectedLocId);
+  const activeLocation = locations.find((l) => l.id === activeLocId);
 
   const fogSet = useMemo(() => new Set(map.fogOfWar), [map.fogOfWar]);
   const cells = useMemo(() => {
@@ -305,6 +313,22 @@ export default function MapsTab({ campaignId, isGm }: { campaignId: string; isGm
     void persist(next);
   };
 
+  const publishActiveMap = async () => {
+    if (!selectedLocId || selectedLocation?.hiddenToPlayers) return;
+    const res = await fetch(`/api/campaigns/${campaignId}/maps/active`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ locationEntityId: selectedLocId }),
+    });
+    if (res.ok) {
+      setActiveLocId(selectedLocId);
+      setPublishMsg("Carte affichée aux joueurs.");
+      return;
+    }
+    const data = await res.json().catch(() => ({}));
+    setPublishMsg(data.error || "Impossible d'afficher cette carte");
+  };
+
   const saveMarkers = (nextMarkers: MapMarker[]) => {
     const next = { ...mapRef.current, markers: nextMarkers };
     applyMap(next);
@@ -330,28 +354,36 @@ export default function MapsTab({ campaignId, isGm }: { campaignId: string; isGm
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-900 p-4">
         {isGm ? (
-          <select
-            value={selectedLocId}
-            onChange={(e) => {
-              const locId = e.target.value;
-              setSelectedLocId(locId);
-              fetch(`/api/campaigns/${campaignId}/maps/active`, {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ locationEntityId: locId }),
-              });
-            }}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm"
-          >
-            {locations.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.name}
-              </option>
-            ))}
-          </select>
+          <>
+            <select
+              value={selectedLocId}
+              onChange={(e) => {
+                setSelectedLocId(e.target.value);
+                setPublishMsg("");
+              }}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm"
+            >
+              {locations.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name}
+                  {l.id === activeLocId ? " ✓" : ""}
+                </option>
+              ))}
+            </select>
+            <button
+              onClick={publishActiveMap}
+              disabled={!selectedLocId || selectedLocId === activeLocId || selectedLocation?.hiddenToPlayers}
+              className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"
+            >
+              {selectedLocId === activeLocId ? "Carte affichée aux joueurs" : "Afficher aux joueurs"}
+            </button>
+            <span className="text-[11px] text-slate-400">
+              Vue joueurs : {activeLocation?.name ?? "aucune carte"}
+            </span>
+          </>
         ) : (
           <span className="text-sm font-semibold text-amber-400">
-            {locations.find((l) => l.id === selectedLocId)?.name || "En attente du MJ..."}
+            {selectedLocation?.name || "En attente du MJ..."}
           </span>
         )}
 
@@ -445,7 +477,13 @@ export default function MapsTab({ campaignId, isGm }: { campaignId: string; isGm
               La grille actuelle dépasse la lisibilité conseillée pour cette image.
             </p>
           )}
+          {selectedLocation?.hiddenToPlayers && (
+            <p className="text-[11px] text-amber-400">
+              Ce lieu est caché aux joueurs : ils ne verront pas sa carte.
+            </p>
+          )}
           {gridHint && <p className="text-[11px] text-amber-400">{gridHint}</p>}
+          {publishMsg && <p className="text-[11px] text-slate-300">{publishMsg}</p>}
           {saveError && <p className="text-[11px] text-rose-400">{saveError}</p>}
         </div>
       )}
