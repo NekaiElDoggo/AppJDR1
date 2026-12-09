@@ -1,3 +1,5 @@
+import { randomInt } from "node:crypto";
+
 export interface DiceResult {
   rolls: number[];
   kept: number[];
@@ -21,7 +23,7 @@ export function rollDiceExpression(expr: string): DiceResult | null {
 
   const rolls: number[] = [];
   for (let i = 0; i < count; i++) {
-    rolls.push(Math.floor(Math.random() * sides) + 1);
+    rolls.push(randomInt(1, sides + 1));
   }
 
   let kept = rolls;

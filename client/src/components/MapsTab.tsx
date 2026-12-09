@@ -1,7 +1,7 @@
 import { useEffect, useState, type MouseEvent } from "react";
-import { io } from "socket.io-client";
 import { Eye, EyeOff, MapPin } from "lucide-react";
 import type { EntityItem } from "./EntitiesTab";
+import { joinCampaign, leaveCampaign, socket } from "../lib/socket";
 
 interface MapMarker {
   id: string;
@@ -65,20 +65,34 @@ export default function MapsTab({ campaignId, isGm }: { campaignId: string; isGm
   }, [campaignId, selectedLocId]);
 
   useEffect(() => {
-    const s = io({ withCredentials: true });
-    s.emit("join_campaign", campaignId);
-    s.on("map_updated", (payload: { locationEntityId: string }) => {
+    joinCampaign(campaignId);
+    return () => {
+      leaveCampaign(campaignId);
+    };
+  }, [campaignId]);
+
+  useEffect(() => {
+    const onMapUpdated = (payload: { locationEntityId: string }) => {
       if (payload.locationEntityId === selectedLocId) {
         loadMap();
       }
-    });
-    s.on("active_map_changed", (payload: { locationEntityId: string | null }) => {
+    };
+    const onActiveMap = (payload: { locationEntityId: string | null }) => {
       if (payload.locationEntityId) {
         setSelectedLocId(payload.locationEntityId);
       }
-    });
+    };
+    const onReconnect = () => {
+      void loadMap();
+    };
+
+    socket.on("map_updated", onMapUpdated);
+    socket.on("active_map_changed", onActiveMap);
+    socket.io.on("reconnect", onReconnect);
     return () => {
-      s.disconnect();
+      socket.off("map_updated", onMapUpdated);
+      socket.off("active_map_changed", onActiveMap);
+      socket.io.off("reconnect", onReconnect);
     };
   }, [campaignId, selectedLocId]);
 
@@ -195,12 +209,12 @@ export default function MapsTab({ campaignId, isGm }: { campaignId: string; isGm
 
       <div
         onClick={handleMapClick}
-        className="relative aspect-[3/2] w-full overflow-hidden rounded-xl border border-slate-800 bg-slate-900 select-none"
+        className="relative w-full overflow-hidden rounded-xl border border-slate-800 bg-slate-950 select-none"
       >
         {map.imageUrl ? (
-          <img src={map.imageUrl} alt="Carte" className="h-full w-full object-cover" />
+          <img src={map.imageUrl} alt="Carte" className="block h-auto w-full object-contain" />
         ) : (
-          <div className="flex h-full w-full items-center justify-center text-sm text-slate-500">
+          <div className="flex aspect-[3/2] w-full items-center justify-center text-sm text-slate-500">
             Aucune image de carte définie
           </div>
         )}

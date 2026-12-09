@@ -1,239 +1,470 @@
 import { Router } from "express";
-import { prisma } from "../index.js";
+import type { Request } from "express";
+import type { EntityType, Prisma } from "@prisma/client";
+import { prisma } from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
 import { requireCampaignMember } from "../middleware/campaign.js";
+import { ah } from "../utils/http.js";
 import { sanitizeEntityForRole } from "../utils/sanitize.js";
+import { isEntityType, isPlainObject, stringArray, text } from "../utils/validate.js";
 
 export const entitiesRouter = Router({ mergeParams: true });
 entitiesRouter.use(requireAuth, requireCampaignMember);
 
-entitiesRouter.get("/", async (req, res) => {
-  const campaignId = String((req.params as Record<string, string>).id);
-  const entities = await prisma.entity.findMany({
-    where: { campaignId },
-    include: {
-      statuses: true,
-      inventoryOwned: {
-        include: { itemEntity: { select: { id: true, name: true, imageUrl: true, hiddenToPlayers: true } } },
-      },
-    },
-    orderBy: { createdAt: "asc" },
-  });
+const entityInclude = {
+  statuses: true,
+  inventoryOwned: {
+    include: { itemEntity: { select: { id: true, name: true, imageUrl: true, hiddenToPlayers: true } } },
+  },
+} as const;
 
-  const safe = entities
-    .filter((e) => req.campaignRole === "GM" || e.approved || e.ownerId === req.user!.userId)
-    .map((e) => sanitizeEntityForRole(e, req.campaignRole!, req.user!.userId))
-    .filter((e): e is NonNullable<typeof e> => e !== null);
+function campaignIdOf(req: Request) {
+  return String(req.params.id);
+}
 
-  res.json({ entities: safe });
-});
+async function findEntityInCampaign(campaignId: string, entityId: string) {
+  const entity = await prisma.entity.findUnique({ where: { id: entityId } });
+  return entity && entity.campaignId === campaignId ? entity : null;
+}
 
-entitiesRouter.post("/", async (req, res) => {
-  const campaignId = String((req.params as Record<string, string>).id);
-  const { type, name, templateId, imageUrl, data, hiddenFields, hiddenToPlayers } = req.body ?? {};
-  if (!type || !name) {
-    res.status(400).json({ error: "Type et nom requis" });
-    return;
-  }
-
-  const isGm = req.campaignRole === "GM";
-  if (isGm && type === "CHARACTER") {
-    res.status(403).json({ error: "Le MJ ne peut pas créer de fiche joueur" });
-    return;
-  }
-  if (!isGm && type !== "CHARACTER") {
-    res.status(403).json({ error: "Seul le MJ peut créer ce type d'entité" });
-    return;
-  }
-
-  const cleanName = String(name).trim();
-  const duplicate = await prisma.entity.findFirst({
-    where: { campaignId, name: { equals: cleanName, mode: "insensitive" } },
-  });
-  if (duplicate) {
-    res.status(409).json({ error: "Une fiche avec ce nom existe déjà dans la partie" });
-    return;
-  }
-
-  const approved = isGm;
-
-  const entity = await prisma.entity.create({
-    data: {
-      campaignId,
-      templateId: templateId || null,
-      ownerId: isGm ? null : req.user!.userId,
-      type,
-      name: cleanName,
-      imageUrl: imageUrl || null,
-      data: data ?? {},
-      hiddenFields: isGm && Array.isArray(hiddenFields) ? hiddenFields : [],
-      hiddenToPlayers: isGm ? Boolean(hiddenToPlayers) : false,
-      approved,
-    },
-    include: { statuses: true, inventoryOwned: { include: { itemEntity: true } } },
-  });
-
-  res.status(201).json({ entity, pendingApproval: !approved });
-});
-
-entitiesRouter.patch("/:entityId", async (req, res) => {
-  const entityId = String(req.params.entityId);
-  const existing = await prisma.entity.findUnique({ where: { id: entityId } });
-  if (!existing) {
-    res.status(404).json({ error: "Entité introuvable" });
-    return;
-  }
-
-  const isGm = req.campaignRole === "GM";
-  if (!isGm && existing.ownerId !== req.user!.userId) {
-    res.status(403).json({ error: "Modification non autorisée" });
-    return;
-  }
-  if (!isGm && existing.approved) {
-    res.status(403).json({ error: "Une fiche validée ne peut être modifiée que par le MJ" });
-    return;
-  }
-
-  const { name, imageUrl, data, hiddenFields, hiddenToPlayers } = req.body ?? {};
-  const updateData: Record<string, unknown> = {};
-  if (name !== undefined) updateData.name = String(name).trim();
-  if (imageUrl !== undefined) updateData.imageUrl = imageUrl || null;
-  if (data !== undefined) updateData.data = data;
-  if (isGm && hiddenFields !== undefined) updateData.hiddenFields = hiddenFields;
-  if (isGm && hiddenToPlayers !== undefined) updateData.hiddenToPlayers = Boolean(hiddenToPlayers);
-
-  const updated = await prisma.entity.update({
-    where: { id: entityId },
-    data: updateData,
-    include: { statuses: true, inventoryOwned: { include: { itemEntity: true } } },
-  });
-
-  res.json({ entity: sanitizeEntityForRole(updated, req.campaignRole!, req.user!.userId) });
-});
-
-entitiesRouter.post("/:entityId/approve", async (req, res) => {
-  if (req.campaignRole !== "GM") {
-    res.status(403).json({ error: "Réservé au MJ" });
-    return;
-  }
-  const entity = await prisma.entity.update({
-    where: { id: String(req.params.entityId) },
-    data: { approved: true },
-  });
-  res.json({ entity });
-});
-
-entitiesRouter.delete("/:entityId", async (req, res) => {
-  const entityId = String(req.params.entityId);
-  const existing = await prisma.entity.findUnique({ where: { id: entityId } });
-  if (!existing) {
-    res.status(404).json({ error: "Entité introuvable" });
-    return;
-  }
-  if (req.campaignRole !== "GM" && existing.ownerId !== req.user!.userId) {
-    res.status(403).json({ error: "Suppression non autorisée" });
-    return;
-  }
-  await prisma.entity.delete({ where: { id: entityId } });
-  res.json({ ok: true });
-});
-
-entitiesRouter.post("/:entityId/statuses", async (req, res) => {
-  const entityId = String(req.params.entityId);
-  const { name, description, modifiers, hiddenToPlayers } = req.body ?? {};
-  if (!name) {
-    res.status(400).json({ error: "Nom du statut requis" });
-    return;
-  }
-  const status = await prisma.statusEffect.create({
-    data: {
-      entityId,
-      name: String(name).trim(),
-      description: description ? String(description) : "",
-      modifiers: modifiers ?? {},
-      hiddenToPlayers: req.campaignRole === "GM" ? Boolean(hiddenToPlayers) : false,
-    },
-  });
-  res.status(201).json({ status });
-});
-
-entitiesRouter.delete("/:entityId/statuses/:statusId", async (req, res) => {
-  await prisma.statusEffect.delete({ where: { id: String(req.params.statusId) } });
-  res.json({ ok: true });
-});
-
-entitiesRouter.post("/:entityId/inventory", async (req, res) => {
-  const ownerEntityId = String(req.params.entityId);
-  const { itemEntityId, quantity, equipped } = req.body ?? {};
-  if (!itemEntityId) {
-    res.status(400).json({ error: "Objet requis" });
-    return;
-  }
-
-  const item = await prisma.inventoryItem.upsert({
-    where: { ownerEntityId_itemEntityId: { ownerEntityId, itemEntityId: String(itemEntityId) } },
-    create: {
-      ownerEntityId,
-      itemEntityId: String(itemEntityId),
-      quantity: Math.max(1, Number(quantity) || 1),
-      equipped: Boolean(equipped),
-    },
-    update: {
-      quantity: { increment: Math.max(1, Number(quantity) || 1) },
-    },
-    include: { itemEntity: true },
-  });
-  res.status(201).json({ item });
-});
-
-entitiesRouter.patch("/:entityId/inventory/:invId", async (req, res) => {
-  const invId = String(req.params.invId);
-  const { quantity, equipped } = req.body ?? {};
-  const data: Record<string, unknown> = {};
-  if (quantity !== undefined) data.quantity = Math.max(1, Number(quantity));
-  if (equipped !== undefined) data.equipped = Boolean(equipped);
-
-  const item = await prisma.inventoryItem.update({
+async function findInventoryInCampaign(campaignId: string, invId: string) {
+  const item = await prisma.inventoryItem.findUnique({
     where: { id: invId },
-    data,
-    include: { itemEntity: true },
+    include: { ownerEntity: true },
   });
-  res.json({ item });
-});
+  return item && item.ownerEntity.campaignId === campaignId ? item : null;
+}
 
-entitiesRouter.post("/:entityId/inventory/:invId/transfer", async (req, res) => {
-  const invId = String(req.params.invId);
-  const { targetEntityId, quantity } = req.body ?? {};
-  const qty = Math.max(1, Number(quantity) || 1);
+function canManage(campaignRole: string | undefined, ownerId: string | null, userId: string) {
+  return campaignRole === "GM" || (ownerId !== null && ownerId === userId);
+}
 
-  const source = await prisma.inventoryItem.findUnique({ where: { id: invId } });
-  if (!source || !targetEntityId) {
-    res.status(400).json({ error: "Transfert invalide" });
-    return;
-  }
-
-  await prisma.$transaction(async (tx) => {
-    if (source.quantity <= qty) {
-      await tx.inventoryItem.delete({ where: { id: invId } });
-    } else {
-      await tx.inventoryItem.update({
-        where: { id: invId },
-        data: { quantity: source.quantity - qty },
-      });
-    }
-    await tx.inventoryItem.upsert({
-      where: {
-        ownerEntityId_itemEntityId: { ownerEntityId: String(targetEntityId), itemEntityId: source.itemEntityId },
-      },
-      create: { ownerEntityId: String(targetEntityId), itemEntityId: source.itemEntityId, quantity: qty },
-      update: { quantity: { increment: qty } },
+entitiesRouter.get(
+  "/",
+  ah(async (req, res) => {
+    const campaignId = campaignIdOf(req);
+    const entities = await prisma.entity.findMany({
+      where: { campaignId },
+      include: entityInclude,
+      orderBy: { createdAt: "asc" },
     });
-  });
 
-  res.json({ ok: true });
-});
+    const safe = entities
+      .filter((e) => req.campaignRole === "GM" || e.approved || e.ownerId === req.user!.userId)
+      .map((e) => sanitizeEntityForRole(e, req.campaignRole!, req.user!.userId))
+      .filter((e): e is NonNullable<typeof e> => e !== null);
 
-entitiesRouter.delete("/:entityId/inventory/:invId", async (req, res) => {
-  await prisma.inventoryItem.delete({ where: { id: String(req.params.invId) } });
-  res.json({ ok: true });
-});
+    res.json({ entities: safe });
+  })
+);
+
+entitiesRouter.post(
+  "/",
+  ah(async (req, res) => {
+    const campaignId = campaignIdOf(req);
+    const isGm = req.campaignRole === "GM";
+    const type = req.body?.type;
+    const name = text(req.body?.name, 100);
+
+    if (!isEntityType(type) || !name) {
+      res.status(400).json({ error: "Type et nom valides requis" });
+      return;
+    }
+    if (isGm && type === "CHARACTER") {
+      res.status(403).json({ error: "Le MJ ne peut pas créer de fiche joueur" });
+      return;
+    }
+    if (!isGm && type !== "CHARACTER") {
+      res.status(403).json({ error: "Seul le MJ peut créer ce type d'entité" });
+      return;
+    }
+
+    const templateId = req.body?.templateId == null ? null : String(req.body.templateId);
+    let template = null;
+    if (templateId) {
+      template = await prisma.sheetTemplate.findFirst({ where: { id: templateId, campaignId } });
+      if (!template) {
+        res.status(400).json({ error: "Modèle de fiche introuvable" });
+        return;
+      }
+      if (template.entityType !== type) {
+        res.status(400).json({ error: "Le modèle ne correspond pas au type de fiche" });
+        return;
+      }
+    }
+
+    // Les champs "Caché MJ" du modèle s'appliquent aussi aux fiches créées par un joueur.
+    const templateFields = Array.isArray(template?.fields) ? (template.fields as Array<Record<string, unknown>>) : [];
+    const defaultHiddenFields = templateFields
+      .filter((f) => f?.defaultHidden === true && typeof f.key === "string")
+      .map((f) => f.key as string);
+
+    let hiddenFields = defaultHiddenFields;
+    if (isGm && req.body?.hiddenFields !== undefined) {
+      const parsed = stringArray(req.body.hiddenFields);
+      if (!parsed) {
+        res.status(400).json({ error: "Champs cachés invalides" });
+        return;
+      }
+      hiddenFields = parsed;
+    }
+
+    const data = req.body?.data === undefined ? {} : req.body.data;
+    if (!isPlainObject(data)) {
+      res.status(400).json({ error: "Données de fiche invalides" });
+      return;
+    }
+
+    const imageUrl = req.body?.imageUrl == null ? null : text(req.body.imageUrl, 2048);
+
+    // Verrou par campagne : évite deux fiches du même nom créées en parallèle.
+    const entity = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${campaignId}))`;
+      const duplicate = await tx.entity.findFirst({
+        where: { campaignId, name: { equals: name, mode: "insensitive" } },
+      });
+      if (duplicate) return null;
+
+      return tx.entity.create({
+        data: {
+          campaignId,
+          templateId,
+          ownerId: isGm ? null : req.user!.userId,
+          type: type as EntityType,
+          name,
+          imageUrl,
+          data: data as Prisma.InputJsonValue,
+          hiddenFields,
+          hiddenToPlayers: isGm ? Boolean(req.body?.hiddenToPlayers) : false,
+          approved: isGm,
+        },
+        include: entityInclude,
+      });
+    });
+
+    if (!entity) {
+      res.status(409).json({ error: "Une fiche avec ce nom existe déjà dans la partie" });
+      return;
+    }
+
+    res.status(201).json({
+      entity: sanitizeEntityForRole(entity, req.campaignRole!, req.user!.userId),
+      pendingApproval: !isGm,
+    });
+  })
+);
+
+entitiesRouter.patch(
+  "/:entityId",
+  ah(async (req, res) => {
+    const campaignId = campaignIdOf(req);
+    const entityId = String(req.params.entityId);
+    const existing = await findEntityInCampaign(campaignId, entityId);
+    if (!existing) {
+      res.status(404).json({ error: "Entité introuvable" });
+      return;
+    }
+
+    const isGm = req.campaignRole === "GM";
+    if (!canManage(req.campaignRole, existing.ownerId, req.user!.userId)) {
+      res.status(403).json({ error: "Modification non autorisée" });
+      return;
+    }
+    if (!isGm && existing.approved) {
+      res.status(403).json({ error: "Une fiche validée ne peut être modifiée que par le MJ" });
+      return;
+    }
+
+    const updateData: Record<string, unknown> = {};
+    if (req.body?.name !== undefined) {
+      const name = text(req.body.name, 100);
+      if (!name) {
+        res.status(400).json({ error: "Nom invalide" });
+        return;
+      }
+      updateData.name = name;
+    }
+    if (req.body?.imageUrl !== undefined) {
+      if (req.body.imageUrl === null || req.body.imageUrl === "") {
+        updateData.imageUrl = null;
+      } else {
+        const imageUrl = text(req.body.imageUrl, 2048);
+        if (!imageUrl) {
+          res.status(400).json({ error: "URL d'image invalide" });
+          return;
+        }
+        updateData.imageUrl = imageUrl;
+      }
+    }
+    if (req.body?.data !== undefined) {
+      if (!isPlainObject(req.body.data)) {
+        res.status(400).json({ error: "Données de fiche invalides" });
+        return;
+      }
+      updateData.data = req.body.data;
+    }
+    if (isGm && req.body?.hiddenFields !== undefined) {
+      const hiddenFields = stringArray(req.body.hiddenFields);
+      if (!hiddenFields) {
+        res.status(400).json({ error: "Champs cachés invalides" });
+        return;
+      }
+      updateData.hiddenFields = hiddenFields;
+    }
+    if (isGm && req.body?.hiddenToPlayers !== undefined) {
+      updateData.hiddenToPlayers = Boolean(req.body.hiddenToPlayers);
+    }
+
+    const updated = await prisma.entity.update({
+      where: { id: entityId },
+      data: updateData,
+      include: entityInclude,
+    });
+
+    res.json({ entity: sanitizeEntityForRole(updated, req.campaignRole!, req.user!.userId) });
+  })
+);
+
+entitiesRouter.post(
+  "/:entityId/approve",
+  ah(async (req, res) => {
+    if (req.campaignRole !== "GM") {
+      res.status(403).json({ error: "Réservé au MJ" });
+      return;
+    }
+    const campaignId = campaignIdOf(req);
+    const entityId = String(req.params.entityId);
+    const existing = await findEntityInCampaign(campaignId, entityId);
+    if (!existing) {
+      res.status(404).json({ error: "Entité introuvable" });
+      return;
+    }
+    const entity = await prisma.entity.update({ where: { id: entityId }, data: { approved: true } });
+    res.json({ entity });
+  })
+);
+
+entitiesRouter.delete(
+  "/:entityId",
+  ah(async (req, res) => {
+    const campaignId = campaignIdOf(req);
+    const entityId = String(req.params.entityId);
+    const existing = await findEntityInCampaign(campaignId, entityId);
+    if (!existing) {
+      res.status(404).json({ error: "Entité introuvable" });
+      return;
+    }
+
+    const isGm = req.campaignRole === "GM";
+    if (!isGm && (existing.ownerId !== req.user!.userId || existing.approved)) {
+      res.status(403).json({ error: "Suppression non autorisée" });
+      return;
+    }
+    await prisma.entity.delete({ where: { id: entityId } });
+    res.json({ ok: true });
+  })
+);
+
+entitiesRouter.post(
+  "/:entityId/statuses",
+  ah(async (req, res) => {
+    const campaignId = campaignIdOf(req);
+    const entityId = String(req.params.entityId);
+    const entity = await findEntityInCampaign(campaignId, entityId);
+    if (!entity) {
+      res.status(404).json({ error: "Entité introuvable" });
+      return;
+    }
+    if (!canManage(req.campaignRole, entity.ownerId, req.user!.userId)) {
+      res.status(403).json({ error: "Action non autorisée" });
+      return;
+    }
+
+    const name = text(req.body?.name, 60);
+    if (!name) {
+      res.status(400).json({ error: "Nom du statut requis" });
+      return;
+    }
+    const description = req.body?.description === undefined ? "" : req.body.description;
+    if (typeof description !== "string" || description.length > 500) {
+      res.status(400).json({ error: "Description du statut invalide" });
+      return;
+    }
+    const modifiers = req.body?.modifiers === undefined ? {} : req.body.modifiers;
+    if (!isPlainObject(modifiers)) {
+      res.status(400).json({ error: "Modificateurs invalides" });
+      return;
+    }
+
+    const status = await prisma.statusEffect.create({
+      data: {
+        entityId,
+        name,
+        description,
+        modifiers: modifiers as Prisma.InputJsonValue,
+        hiddenToPlayers: req.campaignRole === "GM" ? Boolean(req.body?.hiddenToPlayers) : false,
+      },
+    });
+    res.status(201).json({ status });
+  })
+);
+
+entitiesRouter.delete(
+  "/:entityId/statuses/:statusId",
+  ah(async (req, res) => {
+    const campaignId = campaignIdOf(req);
+    const status = await prisma.statusEffect.findUnique({
+      where: { id: String(req.params.statusId) },
+      include: { entity: true },
+    });
+    if (!status || status.entity.campaignId !== campaignId || status.entityId !== String(req.params.entityId)) {
+      res.status(404).json({ error: "Statut introuvable" });
+      return;
+    }
+    if (!canManage(req.campaignRole, status.entity.ownerId, req.user!.userId)) {
+      res.status(403).json({ error: "Action non autorisée" });
+      return;
+    }
+    await prisma.statusEffect.delete({ where: { id: status.id } });
+    res.json({ ok: true });
+  })
+);
+
+entitiesRouter.post(
+  "/:entityId/inventory",
+  ah(async (req, res) => {
+    const campaignId = campaignIdOf(req);
+    const ownerEntityId = String(req.params.entityId);
+    const owner = await findEntityInCampaign(campaignId, ownerEntityId);
+    if (!owner) {
+      res.status(404).json({ error: "Entité introuvable" });
+      return;
+    }
+    if (!canManage(req.campaignRole, owner.ownerId, req.user!.userId)) {
+      res.status(403).json({ error: "Action non autorisée" });
+      return;
+    }
+
+    const itemEntityId = req.body?.itemEntityId == null ? null : String(req.body.itemEntityId);
+    if (!itemEntityId) {
+      res.status(400).json({ error: "Objet requis" });
+      return;
+    }
+    const item = await findEntityInCampaign(campaignId, itemEntityId);
+    if (!item || item.type !== "ITEM") {
+      res.status(400).json({ error: "Objet introuvable dans cette partie" });
+      return;
+    }
+
+    const quantity = Math.min(999, Math.max(1, Number(req.body?.quantity) || 1));
+    const inventoryItem = await prisma.inventoryItem.upsert({
+      where: { ownerEntityId_itemEntityId: { ownerEntityId, itemEntityId } },
+      create: { ownerEntityId, itemEntityId, quantity, equipped: Boolean(req.body?.equipped) },
+      update: { quantity: { increment: quantity } },
+      include: { itemEntity: true },
+    });
+    res.status(201).json({ item: inventoryItem });
+  })
+);
+
+entitiesRouter.patch(
+  "/:entityId/inventory/:invId",
+  ah(async (req, res) => {
+    const campaignId = campaignIdOf(req);
+    const inv = await findInventoryInCampaign(campaignId, String(req.params.invId));
+    if (!inv || inv.ownerEntityId !== String(req.params.entityId)) {
+      res.status(404).json({ error: "Objet d'inventaire introuvable" });
+      return;
+    }
+    if (!canManage(req.campaignRole, inv.ownerEntity.ownerId, req.user!.userId)) {
+      res.status(403).json({ error: "Action non autorisée" });
+      return;
+    }
+
+    const data: Record<string, unknown> = {};
+    if (req.body?.quantity !== undefined) {
+      const quantity = Number(req.body.quantity);
+      if (!Number.isInteger(quantity) || quantity < 1 || quantity > 999) {
+        res.status(400).json({ error: "Quantité invalide" });
+        return;
+      }
+      data.quantity = quantity;
+    }
+    if (req.body?.equipped !== undefined) data.equipped = Boolean(req.body.equipped);
+
+    const item = await prisma.inventoryItem.update({
+      where: { id: inv.id },
+      data,
+      include: { itemEntity: true },
+    });
+    res.json({ item });
+  })
+);
+
+entitiesRouter.post(
+  "/:entityId/inventory/:invId/transfer",
+  ah(async (req, res) => {
+    const campaignId = campaignIdOf(req);
+    const source = await findInventoryInCampaign(campaignId, String(req.params.invId));
+    if (!source || source.ownerEntityId !== String(req.params.entityId)) {
+      res.status(404).json({ error: "Objet d'inventaire introuvable" });
+      return;
+    }
+    if (!canManage(req.campaignRole, source.ownerEntity.ownerId, req.user!.userId)) {
+      res.status(403).json({ error: "Action non autorisée" });
+      return;
+    }
+
+    const targetEntityId = req.body?.targetEntityId == null ? null : String(req.body.targetEntityId);
+    const target = targetEntityId ? await findEntityInCampaign(campaignId, targetEntityId) : null;
+    if (!target || (target.type !== "CHARACTER" && target.type !== "NPC")) {
+      res.status(400).json({ error: "Destinataire invalide" });
+      return;
+    }
+    if (target.id === source.ownerEntityId) {
+      res.status(400).json({ error: "Destinataire identique" });
+      return;
+    }
+
+    const requested = Math.max(1, Number(req.body?.quantity) || 1);
+    const qty = Math.min(requested, source.quantity);
+
+    await prisma.$transaction(async (tx) => {
+      if (source.quantity <= qty) {
+        await tx.inventoryItem.delete({ where: { id: source.id } });
+      } else {
+        await tx.inventoryItem.update({
+          where: { id: source.id },
+          data: { quantity: source.quantity - qty },
+        });
+      }
+      await tx.inventoryItem.upsert({
+        where: {
+          ownerEntityId_itemEntityId: { ownerEntityId: target.id, itemEntityId: source.itemEntityId },
+        },
+        create: { ownerEntityId: target.id, itemEntityId: source.itemEntityId, quantity: qty },
+        update: { quantity: { increment: qty } },
+      });
+    });
+
+    res.json({ ok: true });
+  })
+);
+
+entitiesRouter.delete(
+  "/:entityId/inventory/:invId",
+  ah(async (req, res) => {
+    const campaignId = campaignIdOf(req);
+    const inv = await findInventoryInCampaign(campaignId, String(req.params.invId));
+    if (!inv || inv.ownerEntityId !== String(req.params.entityId)) {
+      res.status(404).json({ error: "Objet d'inventaire introuvable" });
+      return;
+    }
+    if (!canManage(req.campaignRole, inv.ownerEntity.ownerId, req.user!.userId)) {
+      res.status(403).json({ error: "Action non autorisée" });
+      return;
+    }
+    await prisma.inventoryItem.delete({ where: { id: inv.id } });
+    res.json({ ok: true });
+  })
+);

@@ -1,6 +1,7 @@
-import type { Request, Response, NextFunction } from "express";
+import type { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import type { GlobalRole } from "@prisma/client";
+import { prisma } from "../db.js";
 
 export interface AuthPayload {
   userId: string;
@@ -15,7 +16,11 @@ declare global {
   }
 }
 
-const JWT_SECRET = process.env.JWT_SECRET || "dev_secret_change_in_production";
+export const JWT_SECRET: string = (() => {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) throw new Error("JWT_SECRET manquant : définissez-le dans server/.env");
+  return secret;
+})();
 
 export function signToken(payload: AuthPayload): string {
   return jwt.sign(payload, JWT_SECRET, { expiresIn: "7d" });
@@ -37,9 +42,19 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
 }
 
 export function requireAdmin(req: Request, res: Response, next: NextFunction) {
-  if (req.user?.role !== "ADMIN") {
-    res.status(403).json({ error: "Accès réservé aux administrateurs" });
+  if (!req.user) {
+    res.status(401).json({ error: "Authentification requise" });
     return;
   }
-  next();
+  // Le rôle du jeton peut être périmé : on vérifie la base à chaque appel.
+  prisma.user
+    .findUnique({ where: { id: req.user.userId }, select: { role: true } })
+    .then((user) => {
+      if (user?.role !== "ADMIN") {
+        res.status(403).json({ error: "Accès réservé aux administrateurs" });
+        return;
+      }
+      next();
+    })
+    .catch(next);
 }

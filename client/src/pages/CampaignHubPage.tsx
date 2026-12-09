@@ -10,7 +10,7 @@ import TableSidebar from "../components/TableSidebar";
 interface Member {
   userId: string;
   role: "GM" | "PLAYER";
-  user: { id: string; username: string; email: string; avatarUrl: string | null };
+  user: { id: string; username: string; avatarUrl: string | null };
 }
 
 interface CampaignDetail {

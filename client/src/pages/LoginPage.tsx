@@ -40,10 +40,11 @@ export default function LoginPage() {
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-300">
+            <label htmlFor="login-email" className="block text-xs font-medium text-slate-300">
               {mode === "login" ? "Email ou pseudo" : "Email"}
             </label>
             <input
+              id="login-email"
               type={mode === "login" ? "text" : "email"}
               required
               value={email}
@@ -54,8 +55,9 @@ export default function LoginPage() {
 
           {mode === "register" && (
             <div>
-              <label className="block text-xs font-medium text-slate-300">Pseudo</label>
+              <label htmlFor="login-username" className="block text-xs font-medium text-slate-300">Pseudo</label>
               <input
+                id="login-username"
                 type="text"
                 required
                 value={username}
@@ -66,8 +68,9 @@ export default function LoginPage() {
           )}
 
           <div>
-            <label className="block text-xs font-medium text-slate-300">Mot de passe</label>
+            <label htmlFor="login-password" className="block text-xs font-medium text-slate-300">Mot de passe</label>
             <input
+              id="login-password"
               type="password"
               required
               minLength={6}

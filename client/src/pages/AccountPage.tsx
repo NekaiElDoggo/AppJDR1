@@ -48,8 +48,9 @@ export default function AccountPage() {
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4 rounded-xl border border-slate-800 bg-slate-900 p-6">
           <div>
-            <label className="block text-xs font-medium text-slate-300">Pseudo</label>
+            <label htmlFor="account-username" className="block text-xs font-medium text-slate-300">Pseudo</label>
             <input
+              id="account-username"
               type="text"
               required
               value={username}
@@ -59,8 +60,9 @@ export default function AccountPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300">URL de l'avatar</label>
+            <label htmlFor="account-avatar" className="block text-xs font-medium text-slate-300">URL de l'avatar</label>
             <input
+              id="account-avatar"
               type="url"
               value={avatarUrl}
               onChange={(e) => setAvatarUrl(e.target.value)}
@@ -73,6 +75,7 @@ export default function AccountPage() {
             <p className="text-xs font-semibold text-slate-400 mb-3">Changer de mot de passe (optionnel)</p>
             <div className="space-y-3">
               <input
+                id="account-current-password"
                 type="password"
                 placeholder="Mot de passe actuel"
                 value={currentPassword}
@@ -80,6 +83,7 @@ export default function AccountPage() {
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
               />
               <input
+                id="account-new-password"
                 type="password"
                 placeholder="Nouveau mot de passe (6+ car.)"
                 minLength={6}

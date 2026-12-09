@@ -1,10 +1,10 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Vérifie que allowedHosts est configuré dans vite.config.ts pour ngrok
 $viteConfig = Get-Content (Join-Path $root "client\vite.config.ts") -Raw
 if ($viteConfig -notmatch "allowedHosts") {
-    Write-Warning "allowedHosts absent de client\vite.config.ts — ngrok risque d'être bloqué par Vite."
+    Write-Warning "allowedHosts absent de client\vite.config.ts : ngrok risque d'être bloqué par Vite."
 }
 
 $serverProc = $null

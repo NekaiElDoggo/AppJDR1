@@ -41,8 +41,14 @@ export default function AdminPage() {
     if (res.ok) loadUsers();
   };
 
-  const deleteUser = async (id: string) => {
-    const res = await fetch(`/api/admin/users/${id}`, { method: "DELETE" });
+  const deleteUser = async (u: AdminUser) => {
+    const campaigns = u._count.ownedCampaigns;
+    const detail =
+      campaigns > 0
+        ? ` Ses ${campaigns} partie(s) et tout leur contenu seront aussi supprimés.`
+        : "";
+    if (!window.confirm(`Supprimer définitivement le compte de ${u.username} ?${detail}`)) return;
+    const res = await fetch(`/api/admin/users/${u.id}`, { method: "DELETE" });
     if (res.ok) loadUsers();
   };
 
@@ -86,7 +92,7 @@ export default function AdminPage() {
                   <td className="px-4 py-3 text-right">
                     {u.id !== currentUser?.id && (
                       <button
-                        onClick={() => deleteUser(u.id)}
+                        onClick={() => deleteUser(u)}
                         className="text-slate-400 hover:text-rose-400"
                         title="Supprimer"
                       >

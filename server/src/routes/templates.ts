@@ -1,52 +1,123 @@
 import { Router } from "express";
-import { prisma } from "../index.js";
+import type { EntityType, Prisma } from "@prisma/client";
+import { prisma } from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
 import { requireCampaignGm, requireCampaignMember } from "../middleware/campaign.js";
+import { ah } from "../utils/http.js";
+import { isEntityType, text } from "../utils/validate.js";
 
 export const templatesRouter = Router({ mergeParams: true });
 templatesRouter.use(requireAuth, requireCampaignMember);
 
-templatesRouter.get("/", async (req, res) => {
-  const campaignId = String((req.params as Record<string, string>).id);
-  const templates = await prisma.sheetTemplate.findMany({
-    where: { campaignId },
-    orderBy: { createdAt: "asc" },
-  });
-  res.json({ templates });
-});
+const FIELD_TYPES = ["number", "resource", "text", "textarea", "image", "currency"] as const;
 
-templatesRouter.post("/", requireCampaignGm, async (req, res) => {
-  const campaignId = String((req.params as Record<string, string>).id);
-  const { name, entityType, isPreset, fields } = req.body ?? {};
-  if (!name || !entityType) {
-    res.status(400).json({ error: "Nom et type d'entité requis" });
-    return;
+type TemplateField = { key: string; label: string; type: (typeof FIELD_TYPES)[number]; defaultHidden?: boolean };
+
+function parseFields(value: unknown): TemplateField[] | null {
+  if (!Array.isArray(value) || value.length > 50) return null;
+  const fields: TemplateField[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "object" || raw === null) return null;
+    const field = raw as Record<string, unknown>;
+    const key = text(field.key, 60);
+    const label = text(field.label, 100);
+    const type = FIELD_TYPES.find((t) => t === field.type);
+    if (!key || !label || !type) return null;
+    fields.push({ key, label, type, defaultHidden: Boolean(field.defaultHidden) });
   }
-  const template = await prisma.sheetTemplate.create({
-    data: {
-      campaignId,
-      name: String(name).trim(),
-      entityType,
-      isPreset: Boolean(isPreset),
-      fields: Array.isArray(fields) ? fields : [],
-    },
-  });
-  res.status(201).json({ template });
-});
+  return fields;
+}
 
-templatesRouter.patch("/:templateId", requireCampaignGm, async (req, res) => {
-  const templateId = String(req.params.templateId);
-  const { name, fields, isPreset } = req.body ?? {};
-  const data: Record<string, unknown> = {};
-  if (name !== undefined) data.name = String(name).trim();
-  if (fields !== undefined) data.fields = fields;
-  if (isPreset !== undefined) data.isPreset = Boolean(isPreset);
+templatesRouter.get(
+  "/",
+  ah(async (req, res) => {
+    const campaignId = String((req.params as Record<string, string>).id);
+    const templates = await prisma.sheetTemplate.findMany({
+      where: { campaignId },
+      orderBy: { createdAt: "asc" },
+    });
+    res.json({ templates });
+  })
+);
 
-  const template = await prisma.sheetTemplate.update({ where: { id: templateId }, data });
-  res.json({ template });
-});
+templatesRouter.post(
+  "/",
+  requireCampaignGm,
+  ah(async (req, res) => {
+    const campaignId = String((req.params as Record<string, string>).id);
+    const name = text(req.body?.name, 100);
+    const entityType = req.body?.entityType;
+    if (!name || !isEntityType(entityType)) {
+      res.status(400).json({ error: "Nom et type d'entité valides requis" });
+      return;
+    }
+    const fields = parseFields(req.body?.fields);
+    if (!fields) {
+      res.status(400).json({ error: "Champs de fiche invalides" });
+      return;
+    }
 
-templatesRouter.delete("/:templateId", requireCampaignGm, async (req, res) => {
-  await prisma.sheetTemplate.delete({ where: { id: String(req.params.templateId) } });
-  res.json({ ok: true });
-});
+    const template = await prisma.sheetTemplate.create({
+      data: {
+        campaignId,
+        name,
+        entityType: entityType as EntityType,
+        isPreset: Boolean(req.body?.isPreset),
+        fields: fields as unknown as Prisma.InputJsonValue,
+      },
+    });
+    res.status(201).json({ template });
+  })
+);
+
+templatesRouter.patch(
+  "/:templateId",
+  requireCampaignGm,
+  ah(async (req, res) => {
+    const campaignId = String((req.params as Record<string, string>).id);
+    const templateId = String(req.params.templateId);
+    const existing = await prisma.sheetTemplate.findUnique({ where: { id: templateId } });
+    if (!existing || existing.campaignId !== campaignId) {
+      res.status(404).json({ error: "Modèle introuvable" });
+      return;
+    }
+
+    const data: Record<string, unknown> = {};
+    if (req.body?.name !== undefined) {
+      const name = text(req.body.name, 100);
+      if (!name) {
+        res.status(400).json({ error: "Nom invalide" });
+        return;
+      }
+      data.name = name;
+    }
+    if (req.body?.fields !== undefined) {
+      const fields = parseFields(req.body.fields);
+      if (!fields) {
+        res.status(400).json({ error: "Champs de fiche invalides" });
+        return;
+      }
+      data.fields = fields;
+    }
+    if (req.body?.isPreset !== undefined) data.isPreset = Boolean(req.body.isPreset);
+
+    const template = await prisma.sheetTemplate.update({ where: { id: templateId }, data });
+    res.json({ template });
+  })
+);
+
+templatesRouter.delete(
+  "/:templateId",
+  requireCampaignGm,
+  ah(async (req, res) => {
+    const campaignId = String((req.params as Record<string, string>).id);
+    const templateId = String(req.params.templateId);
+    const existing = await prisma.sheetTemplate.findUnique({ where: { id: templateId } });
+    if (!existing || existing.campaignId !== campaignId) {
+      res.status(404).json({ error: "Modèle introuvable" });
+      return;
+    }
+    await prisma.sheetTemplate.delete({ where: { id: templateId } });
+    res.json({ ok: true });
+  })
+);

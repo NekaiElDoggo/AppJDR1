@@ -178,6 +178,7 @@ export default function EntitiesTab({ campaignId, isGm }: { campaignId: string; 
   const itemEntities = entities.filter((e) => e.type === "ITEM");
   const selectedTemplate = templates.find((t) => t.id === selected?.templateId);
   const templateFields: TemplateField[] = selectedTemplate?.fields ?? [];
+  const availableTemplates = templates.filter((t) => t.entityType === (isGm ? newType : "CHARACTER"));
 
   return (
     <div className="grid gap-6 lg:grid-cols-3">
@@ -195,7 +196,10 @@ export default function EntitiesTab({ campaignId, isGm }: { campaignId: string; 
             {isGm && (
               <select
                 value={newType}
-                onChange={(e) => setNewType(e.target.value as EntityType)}
+                onChange={(e) => {
+                  setNewType(e.target.value as EntityType);
+                  setNewTemplateId("");
+                }}
                 className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs"
               >
                 <option value="NPC">PNJ</option>
@@ -210,7 +214,7 @@ export default function EntitiesTab({ campaignId, isGm }: { campaignId: string; 
               className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs"
             >
               <option value="">Sans modèle</option>
-              {templates.map((t) => (
+              {availableTemplates.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}
                 </option>

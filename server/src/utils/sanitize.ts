@@ -7,11 +7,16 @@ export interface SanitizableEntity {
   hiddenFields: unknown;
   data: unknown;
   statuses?: Array<{ id: string; hiddenToPlayers: boolean; [key: string]: unknown }>;
+  inventoryOwned?: Array<{
+    id: string;
+    itemEntity?: { hiddenToPlayers?: boolean; [key: string]: unknown };
+    [key: string]: unknown;
+  }>;
   [key: string]: unknown;
 }
 
 /**
- * Filtre strictement les entités, champs et statuts cachés aux joueurs côté serveur.
+ * Filtre strictement les entités, champs, statuts et objets cachés aux joueurs côté serveur.
  */
 export function sanitizeEntityForRole<T extends SanitizableEntity>(
   entity: T,
@@ -44,9 +49,15 @@ export function sanitizeEntityForRole<T extends SanitizableEntity>(
     ? entity.statuses.filter((s) => !s.hiddenToPlayers)
     : undefined;
 
+  // Un objet marqué "caché MJ" ne doit jamais apparaître dans l'inventaire d'un joueur.
+  const filteredInventory = Array.isArray(entity.inventoryOwned)
+    ? entity.inventoryOwned.filter((inv) => !inv.itemEntity?.hiddenToPlayers)
+    : undefined;
+
   return {
     ...entity,
     data: filteredData,
     ...(filteredStatuses !== undefined ? { statuses: filteredStatuses } : {}),
+    ...(filteredInventory !== undefined ? { inventoryOwned: filteredInventory } : {}),
   };
 }

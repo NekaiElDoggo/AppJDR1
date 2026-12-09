@@ -51,10 +51,12 @@ model Campaign {
   description String   @default("")
   coverUrl    String?
   ownerId     String
+  activeMapLocationId String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   owner       User              @relation("CampaignOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  activeMapLocation Entity?     @relation("ActiveMap", fields: [activeMapLocationId], references: [id], onDelete: SetNull)
   members     CampaignMember[]
   templates   SheetTemplate[]
   entities    Entity[]
@@ -114,6 +116,7 @@ model Entity {
   statuses        StatusEffect[]
   map             Map?
   initiatives     InitiativeEntry[]
+  activeInCampaigns Campaign[]      @relation("ActiveMap")
 }
 
 model InventoryItem {
