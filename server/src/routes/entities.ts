@@ -6,6 +6,7 @@ import { requireAuth } from "../middleware/auth.js";
 import { requireCampaignMember } from "../middleware/campaign.js";
 import { emitTo } from "../socket.js";
 import { ah } from "../utils/http.js";
+import { normalizeBonuses, type StatBonus } from "../utils/bonuses.js";
 import { sanitizeEntityForRole } from "../utils/sanitize.js";
 import { isEntityType, isPlainObject, stringArray, text } from "../utils/validate.js";
 
@@ -15,7 +16,11 @@ entitiesRouter.use(requireAuth, requireCampaignMember);
 const entityInclude = {
   statuses: true,
   inventoryOwned: {
-    include: { itemEntity: { select: { id: true, name: true, imageUrl: true, hiddenToPlayers: true } } },
+    include: {
+      itemEntity: {
+        select: { id: true, name: true, imageUrl: true, hiddenToPlayers: true, bonuses: true },
+      },
+    },
   },
 } as const;
 
@@ -44,6 +49,28 @@ function notify(campaignId: string, entityId?: string) {
   emitTo(`campaign:${campaignId}`, "entities_changed", { entityId });
 }
 
+/** Somme des bonus des objets équipés, par clé de stat. */
+function computeStatBonuses(
+  inventoryOwned:
+    | Array<{ equipped: boolean; itemEntity: { hiddenToPlayers?: boolean; bonuses?: unknown } | null }>
+    | undefined,
+  includeHidden: boolean
+): Record<string, number> {
+  const totals: Record<string, number> = {};
+  for (const inv of inventoryOwned ?? []) {
+    if (!inv.equipped || !inv.itemEntity) continue;
+    if (!includeHidden && inv.itemEntity.hiddenToPlayers) continue;
+    const bonuses = Array.isArray(inv.itemEntity.bonuses)
+      ? (inv.itemEntity.bonuses as StatBonus[])
+      : [];
+    for (const bonus of bonuses) {
+      if (typeof bonus?.statKey !== "string" || !Number.isFinite(bonus?.value)) continue;
+      totals[bonus.statKey] = (totals[bonus.statKey] ?? 0) + bonus.value;
+    }
+  }
+  return totals;
+}
+
 entitiesRouter.get(
   "/",
   ah(async (req, res) => {
@@ -55,6 +82,10 @@ entitiesRouter.get(
     });
 
     const safe = entities
+      .map((entity) => ({
+        ...entity,
+        statBonuses: computeStatBonuses(entity.inventoryOwned, req.campaignRole === "GM"),
+      }))
       .filter((e) => req.campaignRole === "GM" || e.approved || e.ownerId === req.user!.userId)
       .map((e) => sanitizeEntityForRole(e, req.campaignRole!, req.user!.userId))
       .filter((e): e is NonNullable<typeof e> => e !== null);
@@ -130,6 +161,16 @@ entitiesRouter.post(
       return;
     }
 
+    let bonuses: StatBonus[] = [];
+    if (req.body?.bonuses !== undefined) {
+      const parsed = normalizeBonuses(req.body.bonuses);
+      if (!parsed) {
+        res.status(400).json({ error: "Bonus d'objet invalides" });
+        return;
+      }
+      bonuses = parsed;
+    }
+
     const imageUrl = req.body?.imageUrl == null ? null : text(req.body.imageUrl, 2048);
 
     // Verrou par campagne : évite deux fiches du même nom créées en parallèle.
@@ -152,6 +193,7 @@ entitiesRouter.post(
           hiddenFields,
           hiddenToPlayers: isGm ? Boolean(req.body?.hiddenToPlayers) : false,
           approved: isGm,
+          bonuses: bonuses as unknown as Prisma.InputJsonValue,
         },
         include: entityInclude,
       });
@@ -229,6 +271,14 @@ entitiesRouter.patch(
     }
     if (isGm && req.body?.hiddenToPlayers !== undefined) {
       updateData.hiddenToPlayers = Boolean(req.body.hiddenToPlayers);
+    }
+    if (req.body?.bonuses !== undefined) {
+      const parsed = normalizeBonuses(req.body.bonuses);
+      if (!parsed) {
+        res.status(400).json({ error: "Bonus d'objet invalides" });
+        return;
+      }
+      updateData.bonuses = parsed;
     }
 
     const updated = await prisma.entity.update({

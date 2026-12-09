@@ -2,13 +2,23 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 
 export type EntityType = "CHARACTER" | "NPC" | "MONSTER" | "ITEM" | "LOCATION";
-export type FieldType = "number" | "resource" | "text" | "textarea" | "image" | "currency";
+export type FieldType =
+  | "number"
+  | "resource"
+  | "text"
+  | "textarea"
+  | "image"
+  | "currency"
+  | "stat"
+  | "bonuses";
 
 export interface TemplateField {
   key: string;
   label: string;
   type: FieldType;
   defaultHidden?: boolean;
+  min?: number;
+  max?: number;
 }
 
 export interface SheetTemplate {
@@ -26,7 +36,7 @@ export default function TemplatesTab({ campaignId, isGm }: { campaignId: string;
   const [entityType, setEntityType] = useState<EntityType>("CHARACTER");
   const [fields, setFields] = useState<TemplateField[]>([
     { key: "pv", label: "Points de Vie", type: "resource", defaultHidden: false },
-    { key: "force", label: "Force", type: "number", defaultHidden: false },
+    { key: "force", label: "Force", type: "stat", min: 1, max: 20, defaultHidden: false },
   ]);
 
   const load = async () => {
@@ -140,24 +150,66 @@ export default function TemplatesTab({ campaignId, isGm }: { campaignId: string;
                   className="rounded border border-slate-800 bg-slate-900 px-2 py-1 text-xs"
                 >
                   <option value="number">Nombre</option>
+                  <option value="stat">Stat (total)</option>
+                  <option value="bonuses">Stats bonus (objets)</option>
                   <option value="resource">Ressource (Act/Max)</option>
                   <option value="text">Texte court</option>
                   <option value="textarea">Texte long</option>
                   <option value="currency">Bourse/Monnaie</option>
                   <option value="image">Image (URL)</option>
                 </select>
-                <label className="flex items-center gap-1 text-[11px] text-slate-400">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(f.defaultHidden)}
-                    onChange={(e) =>
-                      setFields((prev) =>
-                        prev.map((item, i) => (i === idx ? { ...item, defaultHidden: e.target.checked } : item))
-                      )
-                    }
-                  />
-                  Caché MJ
-                </label>
+                {(f.type === "number" || f.type === "stat" || f.type === "currency") && (
+                  <>
+                    <input
+                      type="number"
+                      aria-label="Minimum"
+                      placeholder="Min"
+                      title="Valeur minimum (optionnelle)"
+                      value={f.min ?? ""}
+                      onChange={(e) =>
+                        setFields((prev) =>
+                          prev.map((item, i) =>
+                            i === idx
+                              ? { ...item, min: e.target.value === "" ? undefined : Number(e.target.value) }
+                              : item
+                          )
+                        )
+                      }
+                      className="w-16 rounded border border-slate-800 bg-slate-900 px-2 py-1 text-xs"
+                    />
+                    <input
+                      type="number"
+                      aria-label="Maximum"
+                      placeholder="Max"
+                      title="Valeur maximum (optionnelle)"
+                      value={f.max ?? ""}
+                      onChange={(e) =>
+                        setFields((prev) =>
+                          prev.map((item, i) =>
+                            i === idx
+                              ? { ...item, max: e.target.value === "" ? undefined : Number(e.target.value) }
+                              : item
+                          )
+                        )
+                      }
+                      className="w-16 rounded border border-slate-800 bg-slate-900 px-2 py-1 text-xs"
+                    />
+                  </>
+                )}
+                {f.type !== "bonuses" && (
+                  <label className="flex items-center gap-1 text-[11px] text-slate-400">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(f.defaultHidden)}
+                      onChange={(e) =>
+                        setFields((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, defaultHidden: e.target.checked } : item))
+                        )
+                      }
+                    />
+                    Caché MJ
+                  </label>
+                )}
                 <button
                   type="button"
                   onClick={() => setFields((prev) => prev.filter((_, i) => i !== idx))}

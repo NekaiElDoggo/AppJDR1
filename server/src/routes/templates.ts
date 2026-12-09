@@ -10,9 +10,16 @@ import { isEntityType, text } from "../utils/validate.js";
 export const templatesRouter = Router({ mergeParams: true });
 templatesRouter.use(requireAuth, requireCampaignMember);
 
-const FIELD_TYPES = ["number", "resource", "text", "textarea", "image", "currency"] as const;
+const FIELD_TYPES = ["number", "resource", "text", "textarea", "image", "currency", "stat", "bonuses"] as const;
 
-type TemplateField = { key: string; label: string; type: (typeof FIELD_TYPES)[number]; defaultHidden?: boolean };
+type TemplateField = {
+  key: string;
+  label: string;
+  type: (typeof FIELD_TYPES)[number];
+  defaultHidden?: boolean;
+  min?: number;
+  max?: number;
+};
 
 function parseFields(value: unknown): TemplateField[] | null {
   if (!Array.isArray(value) || value.length > 50) return null;
@@ -24,7 +31,22 @@ function parseFields(value: unknown): TemplateField[] | null {
     const label = text(field.label, 100);
     const type = FIELD_TYPES.find((t) => t === field.type);
     if (!key || !label || !type) return null;
-    fields.push({ key, label, type, defaultHidden: Boolean(field.defaultHidden) });
+
+    const min =
+      field.min === undefined || field.min === null || field.min === "" ? undefined : Number(field.min);
+    const max =
+      field.max === undefined || field.max === null || field.max === "" ? undefined : Number(field.max);
+    if ((min !== undefined && !Number.isFinite(min)) || (max !== undefined && !Number.isFinite(max))) return null;
+    if (min !== undefined && max !== undefined && min > max) return null;
+
+    fields.push({
+      key,
+      label,
+      type,
+      defaultHidden: Boolean(field.defaultHidden),
+      ...(min !== undefined ? { min } : {}),
+      ...(max !== undefined ? { max } : {}),
+    });
   }
   return fields;
 }

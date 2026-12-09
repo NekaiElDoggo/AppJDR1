@@ -15,7 +15,12 @@ export interface InventoryEntry {
   id: string;
   quantity: number;
   equipped: boolean;
-  itemEntity: { id: string; name: string; imageUrl: string | null };
+  itemEntity: { id: string; name: string; imageUrl: string | null; bonuses?: StatBonus[] };
+}
+
+export interface StatBonus {
+  statKey: string;
+  value: number;
 }
 
 export interface EntityItem {
@@ -29,8 +34,18 @@ export interface EntityItem {
   hiddenFields: string[];
   hiddenToPlayers: boolean;
   approved?: boolean;
+  bonuses?: StatBonus[];
+  statBonuses?: Record<string, number>;
   statuses: StatusEffect[];
   inventoryOwned: InventoryEntry[];
+}
+
+function clampNumeric(value: unknown, field: TemplateField): number {
+  let n = Number(value);
+  if (!Number.isFinite(n)) n = 0;
+  if (field.min !== undefined) n = Math.max(field.min, n);
+  if (field.max !== undefined) n = Math.min(field.max, n);
+  return n;
 }
 
 export function EntityHoverCard({ entity }: { entity: EntityItem }) {
@@ -73,6 +88,7 @@ export default function EntitiesTab({ campaignId, isGm }: { campaignId: string; 
   const [statusName, setStatusName] = useState("");
   const [statusHidden, setStatusHidden] = useState(false);
   const [invItemId, setInvItemId] = useState("");
+  const [bonuses, setBonuses] = useState<StatBonus[]>([]);
 
   const selectedIdRef = useRef<string | null>(null);
   const loadRef = useRef<() => Promise<void>>(async () => {});
@@ -82,6 +98,7 @@ export default function EntitiesTab({ campaignId, isGm }: { campaignId: string; 
     setSelected(ent);
     setEditData(ent?.data && typeof ent.data === "object" ? { ...ent.data } : {});
     setEditHiddenFields(Array.isArray(ent?.hiddenFields) ? [...ent.hiddenFields] : []);
+    setBonuses(Array.isArray(ent?.bonuses) ? ent.bonuses.map((b) => ({ ...b })) : []);
   };
 
   const load = async () => {
@@ -151,10 +168,16 @@ export default function EntitiesTab({ campaignId, isGm }: { campaignId: string; 
     e.preventDefault();
     if (!selected) return;
     setNotice("");
+    const data = { ...editData };
+    for (const field of templateFields) {
+      if (field.type === "number" || field.type === "stat" || field.type === "currency") {
+        data[field.key] = clampNumeric(data[field.key], field);
+      }
+    }
     const res = await fetch(`/api/campaigns/${campaignId}/entities/${selected.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ data: editData, ...(isGm ? { hiddenFields: editHiddenFields } : {}) }),
+      body: JSON.stringify({ data, ...(isGm ? { hiddenFields: editHiddenFields } : {}) }),
     });
     if (res.ok) {
       setNotice("Fiche enregistrée.");
@@ -198,11 +221,123 @@ export default function EntitiesTab({ campaignId, isGm }: { campaignId: string; 
     load();
   };
 
+  const addBonus = () => {
+    setBonuses((prev) => [...prev, { statKey: statOptions[0]?.key ?? "", value: 1 }]);
+  };
+
+  const updateBonus = (index: number, patch: Partial<StatBonus>) => {
+    setBonuses((prev) => prev.map((bonus, i) => (i === index ? { ...bonus, ...patch } : bonus)));
+  };
+
+  const removeBonus = (index: number) => {
+    setBonuses((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const saveBonuses = async () => {
+    if (!selected) return;
+    setError("");
+    setNotice("");
+    const clean = bonuses
+      .filter((bonus) => bonus.statKey.trim() !== "")
+      .map((bonus) => ({ statKey: bonus.statKey, value: Math.trunc(Number(bonus.value) || 0) }));
+    const res = await fetch(`/api/campaigns/${campaignId}/entities/${selected.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bonuses: clean }),
+    });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      setError(d.error || "Enregistrement des bonus impossible");
+      return;
+    }
+    setNotice("Bonus enregistrés.");
+    load();
+  };
+
   const visibleEntities = filterType === "ALL" ? entities : entities.filter((e) => e.type === filterType);
   const itemEntities = entities.filter((e) => e.type === "ITEM");
   const selectedTemplate = templates.find((t) => t.id === selected?.templateId);
   const templateFields: TemplateField[] = selectedTemplate?.fields ?? [];
   const availableTemplates = templates.filter((t) => t.entityType === (isGm ? newType : "CHARACTER"));
+  const statOptions = (() => {
+    const seen = new Map<string, string>();
+    for (const template of templates) {
+      if (template.entityType !== "CHARACTER") continue;
+      for (const field of template.fields) {
+        if ((field.type === "stat" || field.type === "number") && !seen.has(field.key)) {
+          seen.set(field.key, field.label);
+        }
+      }
+    }
+    return [...seen].map(([key, label]) => ({ key, label }));
+  })();
+
+  const bonusEditor = (
+    <div className="space-y-2">
+      <div className="space-y-1.5">
+        {bonuses.map((bonus, index) => (
+          <div key={index} className="flex items-center gap-1.5">
+            <select
+              value={bonus.statKey}
+              onChange={(e) => updateBonus(index, { statKey: e.target.value })}
+              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs"
+            >
+              <option value="">Choisir une stat...</option>
+              {statOptions.map((opt) => (
+                <option key={opt.key} value={opt.key}>
+                  {opt.label} ({opt.key})
+                </option>
+              ))}
+              {bonus.statKey && !statOptions.some((opt) => opt.key === bonus.statKey) && (
+                <option value={bonus.statKey}>{bonus.statKey} (introuvable)</option>
+              )}
+            </select>
+            <input
+              type="number"
+              step={1}
+              value={bonus.value}
+              onChange={(e) => updateBonus(index, { value: Number(e.target.value) })}
+              className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs"
+              aria-label="Valeur du bonus"
+            />
+            <button
+              type="button"
+              onClick={() => removeBonus(index)}
+              className="text-slate-500 hover:text-rose-400"
+              title="Retirer ce bonus"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={addBonus}
+          disabled={statOptions.length === 0}
+          className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          + Ajouter un bonus
+        </button>
+        <button
+          type="button"
+          onClick={saveBonuses}
+          className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950"
+        >
+          Enregistrer les bonus
+        </button>
+      </div>
+      <p className="text-[11px] text-slate-500">
+        Les bonus s'appliquent uniquement quand l'objet est équipé.
+      </p>
+      {statOptions.length === 0 && (
+        <p className="text-[11px] text-amber-400">
+          Ajoutez un champ de type Stat ou Nombre dans un modèle de personnage.
+        </p>
+      )}
+    </div>
+  );
 
   const createForm = (
     <form onSubmit={handleCreate} className="space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-4">
@@ -304,7 +439,7 @@ export default function EntitiesTab({ campaignId, isGm }: { campaignId: string; 
 
       {/* Champs du modèle */}
       {templateFields.length > 0 && (
-        <form onSubmit={handleSaveFields} className="space-y-3 border-t border-slate-800 pt-4">
+        <form onSubmit={handleSaveFields} noValidate className="space-y-3 border-t border-slate-800 pt-4">
           <h3 className="text-sm font-semibold">Champs de la fiche</h3>
           <div className="grid gap-3 sm:grid-cols-2">
             {templateFields
@@ -313,11 +448,20 @@ export default function EntitiesTab({ campaignId, isGm }: { campaignId: string; 
                 const val = editData[f.key];
                 const isHidden = editHiddenFields.includes(f.key);
                 const isLocked = !isGm && selected.approved === true;
+                const isStat = f.type === "stat";
+                const isNumeric = f.type === "number" || f.type === "stat" || f.type === "currency";
+                const base = Number(val) || 0;
+                const bonus = Number(selected.statBonuses?.[f.key] ?? 0);
                 return (
-                  <div key={f.key} className="rounded-lg border border-slate-800 bg-slate-950 p-2.5">
+                  <div
+                    key={f.key}
+                    className={`rounded-lg border border-slate-800 bg-slate-950 p-2.5 ${
+                      f.type === "bonuses" ? "sm:col-span-2" : ""
+                    }`}
+                  >
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-xs font-medium text-slate-300">{f.label}</label>
-                      {isGm && (
+                      {isGm && f.type !== "bonuses" && (
                         <button
                           type="button"
                           onClick={() =>
@@ -332,7 +476,13 @@ export default function EntitiesTab({ campaignId, isGm }: { campaignId: string; 
                         </button>
                       )}
                     </div>
-                    {f.type === "textarea" ? (
+                    {f.type === "bonuses" ? (
+                      selected.type === "ITEM" && isGm ? (
+                        bonusEditor
+                      ) : (
+                        <p className="text-[11px] text-slate-500">Champ réservé aux fiches d'objets (MJ).</p>
+                      )
+                    ) : f.type === "textarea" ? (
                       <textarea
                         rows={2}
                         disabled={isLocked}
@@ -372,19 +522,57 @@ export default function EntitiesTab({ campaignId, isGm }: { campaignId: string; 
                       </div>
                     ) : (
                       <>
-                        <input
-                          type={f.type === "number" || f.type === "currency" ? "number" : "text"}
-                          disabled={isLocked}
-                          value={String(val ?? "")}
-                          onChange={(e) =>
-                            setEditData((d) => ({
-                              ...d,
-                              [f.key]:
-                                f.type === "number" || f.type === "currency" ? Number(e.target.value) : e.target.value,
-                            }))
-                          }
-                          className="w-full rounded border border-slate-800 bg-slate-900 px-2 py-1 text-xs disabled:opacity-60"
-                        />
+                        <div className="flex items-center gap-1">
+                          <input
+                            type={isNumeric ? "number" : "text"}
+                            disabled={isLocked}
+                            value={String(val ?? "")}
+                            min={f.min}
+                            max={f.max}
+                            title={f.min !== undefined ? `Minimum : ${f.min}` : undefined}
+                            onBlur={() => {
+                              if (!isNumeric) return;
+                              setEditData((d) => ({ ...d, [f.key]: clampNumeric(d[f.key], f) }));
+                            }}
+                            onChange={(e) =>
+                              setEditData((d) => ({
+                                ...d,
+                                [f.key]: isNumeric ? Number(e.target.value) : e.target.value,
+                              }))
+                            }
+                            className="min-w-0 flex-1 rounded border border-slate-800 bg-slate-900 px-2 py-1 text-xs disabled:opacity-60"
+                          />
+                          {isNumeric && f.max !== undefined && (
+                            <span className="whitespace-nowrap text-[11px] text-slate-500">/ {f.max}</span>
+                          )}
+                        </div>
+                        {isStat && (
+                          <div className="mt-1 flex items-center justify-between text-[10px]">
+                            <span className="text-slate-500">Total</span>
+                            <span
+                              className={
+                                bonus > 0 ? "text-emerald-400" : bonus < 0 ? "text-rose-400" : "text-slate-200"
+                              }
+                            >
+                              {base + bonus}
+                              {bonus !== 0 && (
+                                <span className="ml-1 text-slate-500">
+                                  ({bonus > 0 ? "+" : ""}
+                                  {bonus})
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                        )}
+                        {!isStat && isNumeric && bonus !== 0 && (
+                          <p className="mt-1 text-[10px] text-slate-400">
+                            Total : {base + bonus}{" "}
+                            <span className="text-slate-500">
+                              ({bonus > 0 ? "+" : ""}
+                              {bonus} objets)
+                            </span>
+                          </p>
+                        )}
                         {f.type === "image" && Boolean(val) && (
                           <img
                             src={String(val)}
@@ -404,6 +592,13 @@ export default function EntitiesTab({ campaignId, isGm }: { campaignId: string; 
             </button>
           )}
         </form>
+      )}
+
+      {selected.type === "ITEM" && isGm && !templateFields.some((field) => field.type === "bonuses") && (
+        <section className="border-t border-slate-800 pt-4">
+          <h3 className="text-sm font-semibold mb-2">Stats bonus</h3>
+          {bonusEditor}
+        </section>
       )}
 
       <section className="border-t border-slate-800 pt-4">

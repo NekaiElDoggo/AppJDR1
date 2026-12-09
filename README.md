@@ -77,6 +77,10 @@ Deux niveaux de droits : rôle global `USER`/`ADMIN`, et rôle par campagne `GM`
 - Un joueur possède une seule fiche par campagne.
 - Une fois créée, elle remplace le formulaire et la liste : elle reste affichée et se met à jour en direct quand le MJ la modifie.
 - Les objets de l'inventaire affichent la même fiche en survol que la liste des entités.
+- Un champ de type **Stat** affiche un total calculé avec les bonus des objets équipés.
+- Les champs numériques peuvent avoir un minimum et/ou un maximum ; le maximum s'affiche sous la forme « valeur / max ».
+- Sur un objet, la section **Stats bonus** permet d'ajouter des bonus ou malus ciblant les stats du modèle de personnage. Seuls les objets équipés comptent.
+- Le type de champ **Stats bonus (objets)** place cet éditeur à l'endroit voulu dans le modèle d'objet ; sans ce champ, il est ajouté automatiquement en bas de la fiche objet.
 
 ## Cartes
 

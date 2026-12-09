@@ -105,6 +105,7 @@ model Entity {
   hiddenFields    Json       @default("[]")
   hiddenToPlayers Boolean    @default(false)
   approved        Boolean    @default(true)
+  bonuses         Json       @default("[]")
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 

@@ -6,6 +6,7 @@ import { requireAuth } from "../middleware/auth.js";
 import { requireCampaignGm, requireCampaignMember } from "../middleware/campaign.js";
 import { emitTo, syncMemberRooms } from "../socket.js";
 import { ah } from "../utils/http.js";
+import { normalizeBonuses } from "../utils/bonuses.js";
 import {
   clampGridSize,
   DEFAULT_COLS,
@@ -166,6 +167,7 @@ campaignsRouter.post(
             hiddenFields: stringArray(ent.hiddenFields) ?? [],
             hiddenToPlayers: Boolean(ent.hiddenToPlayers),
             approved: ent.approved !== false,
+            bonuses: (normalizeBonuses(ent.bonuses) ?? []) as unknown as Prisma.InputJsonValue,
           },
         });
         if (typeof ent.id === "string") entityIdMap.set(ent.id, created.id);

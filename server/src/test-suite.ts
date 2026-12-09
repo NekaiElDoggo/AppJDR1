@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { rollDiceExpression } from "./utils/dice.js";
 import { sanitizeEntityForRole } from "./utils/sanitize.js";
 import { clampGridSize, isCellInBounds, normalizeFog, normalizeTiles } from "./utils/mapGrid.js";
+import { normalizeBonuses } from "./utils/bonuses.js";
 import { isEntityType, text } from "./utils/validate.js";
 
 // 1. Lanceur de dés
@@ -90,4 +91,22 @@ assert.equal(normalizeFog("nope", 3, 2), null);
 assert.equal(normalizeTiles("nope", 3, 2), null);
 assert.equal(normalizeTiles([], 3, 2), null);
 
-console.log("Tests unitaires réussis : dés, filtrage des secrets, validation, grille de carte.");
+// 5. Bonus d'objets
+assert.deepEqual(normalizeBonuses([{ statKey: "force", value: 2 }]), [{ statKey: "force", value: 2 }]);
+assert.deepEqual(
+  normalizeBonuses([
+    { statKey: "force", value: 2 },
+    { statKey: "force", value: -3 },
+  ]),
+  [
+    { statKey: "force", value: 2 },
+    { statKey: "force", value: -3 },
+  ]
+);
+assert.deepEqual(normalizeBonuses([{ statKey: "force", value: 5000 }]), [{ statKey: "force", value: 999 }]);
+assert.equal(normalizeBonuses("nope"), null);
+assert.equal(normalizeBonuses([{ statKey: "", value: 1 }]), null);
+assert.equal(normalizeBonuses([{ statKey: "force", value: "abc" }]), null);
+assert.equal(normalizeBonuses(Array.from({ length: 21 }, () => ({ statKey: "force", value: 1 }))), null);
+
+console.log("Tests unitaires réussis : dés, secrets, validation, grille, bonus.");
